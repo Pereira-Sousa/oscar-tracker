@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}Oscar Tracker 🎬🏆 | Monitor da Temporada de Premiações{% endblock %}</title>
+    <title>{% block title %}Oscar Tracker | Monitor da Temporada de Premiações{% endblock %}</title>
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -52,6 +52,9 @@
                 <a href="/radar" class="px-3 py-2 rounded-md hover:text-amber-400 transition-colors {% if request.url.path == '/radar' %}text-amber-400 bg-slate-900 border border-slate-800{% else %}text-slate-400{% endif %}">
                     <i data-lucide="target" class="w-4 h-4 inline mr-1"></i> Radar de Premiações
                 </a>
+                <a href="/docs" target="_blank" class="hidden md:flex items-center px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white transition-colors">
+                    <i data-lucide="code-2" class="w-4 h-4 mr-1.5"></i> API Docs
+                </a>
                 <a href="https://github.com/Pereira-Sousa/oscar-tracker" target="_blank" class="hidden md:flex items-center px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 hover:text-white transition-colors">
                     <i data-lucide="github" class="w-4 h-4 mr-1.5"></i> Repositório
                 </a>
@@ -66,12 +69,11 @@
 
     <!-- Modal C2: Ficha Tecnica do Filme -->
     <div id="movieModal" class="fixed inset-0 z-50 hidden bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl relative animate-fadeIn my-8">
-            <button onclick="fecharModal()" class="absolute top-4 right-4 z-20 text-slate-400 hover:text-white bg-slate-800/80 p-2 rounded-full transition-colors">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl relative animate-fadeIn my-8 max-h-[90vh] overflow-y-auto">
+            <button onclick="fecharModal()" class="sticky top-4 float-right mr-4 z-20 text-slate-400 hover:text-white bg-slate-800/90 p-2 rounded-full transition-colors">
                 <i data-lucide="x" class="w-5 h-5"></i>
             </button>
             <div id="modalContent" class="p-6 sm:p-8">
-                <!-- Conteudo carregado via JavaScript -->
                 <div class="flex items-center justify-center py-16">
                     <i data-lucide="loader-2" class="w-8 h-8 animate-spin text-amber-400"></i>
                 </div>
@@ -79,12 +81,45 @@
         </div>
     </div>
 
-    <!-- Footer -->
+    <!-- Footer com Atribuicao TMDB, JustWatch e OMDb (Secao 1.2) -->
     <footer class="border-t border-slate-800/80 bg-slate-950 py-8 text-center text-xs text-slate-500">
-        <div class="max-w-7xl mx-auto px-4">
+        <div class="max-w-7xl mx-auto px-4 space-y-3">
             <p class="font-medium text-slate-400">Oscar Tracker · Projeto de Banco de Dados (IMD0401) · Turma 01</p>
-            <p class="mt-1">Discentes: Clécio Felix, Lucas Emanuel, Lucas Pereira, Vitor Fraifer · Docente: Alexandre Varela</p>
-            <p class="mt-2 text-slate-600">Dados consolidados via TMDB API e OMDb API. Modelagem relacional 3FN com PostgreSQL 16.</p>
+            <p>Discentes: Clécio Felix, Lucas Emanuel, Lucas Pereira, Vitor Fraifer · Docente: Alexandre Varela</p>
+
+            <!-- Atribuicao de Fontes Publicas (Termos de Uso TMDB / JustWatch) -->
+            <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <a href="https://www.themoviedb.org/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center space-x-2 px-3 py-1 rounded-md bg-slate-900 border border-slate-800 hover:border-cyan-500/40 transition-colors">
+                    <svg class="w-12 h-3" viewBox="0 0 120 20" aria-label="TMDB">
+                        <defs>
+                            <linearGradient id="tmdbGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                                <stop offset="0%" stop-color="#90cea1"/>
+                                <stop offset="100%" stop-color="#01b4e4"/>
+                            </linearGradient>
+                        </defs>
+                        <text x="0" y="15" fill="url(#tmdbGrad)" font-family="system-ui, sans-serif" font-size="15" font-weight="900" letter-spacing="1.5">TMDB</text>
+                        <rect x="64" y="4" width="52" height="12" rx="6" fill="url(#tmdbGrad)"/>
+                    </svg>
+                    <span class="text-[10px] text-slate-400">Metadados &amp; Créditos</span>
+                </a>
+
+                <a href="https://www.justwatch.com/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center space-x-2 px-3 py-1 rounded-md bg-slate-900 border border-slate-800 hover:border-amber-400/40 transition-colors">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" aria-label="JustWatch">
+                        <polygon points="4,3 14,12 4,21" fill="#fbc500"/>
+                        <polygon points="11,6 20,12 11,18" fill="#fbc500" opacity="0.75"/>
+                    </svg>
+                    <span class="text-[11px] font-bold text-amber-400">JustWatch</span>
+                    <span class="text-[10px] text-slate-400">Onde Assistir (BR)</span>
+                </a>
+
+                <a href="https://www.omdbapi.com/" target="_blank" rel="noopener noreferrer" class="inline-flex items-center space-x-1.5 px-3 py-1 rounded-md bg-slate-900 border border-slate-800 hover:border-yellow-500/40 transition-colors">
+                    <span class="text-[11px] font-bold text-yellow-400 font-mono">OMDb</span>
+                    <span class="text-[10px] text-slate-400">IMDb, Metascore &amp; Prêmios</span>
+                </a>
+            </div>
+            <p class="text-[10px] text-slate-600">
+                Este produto utiliza a API da TMDB, mas não é endossado nem certificado pela TMDB. Dados de disponibilidade de streaming fornecidos via JustWatch.
+            </p>
         </div>
     </footer>
 

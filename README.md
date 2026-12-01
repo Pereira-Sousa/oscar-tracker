@@ -1,87 +1,99 @@
-# Oscar Tracker 🎬🏆
+# Oscar Tracker
 
 > **Monitor Analítico e Rastreador de Filmes para a Temporada do Oscar**  
 > Projeto desenvolvido para a disciplina de Banco de Dados (IMD0401) — Bacharelado em Tecnologia da Informação (IMD / UFRN).
 
 ---
 
-## 📌 Visão Geral
+## Visão Geral
 
-O **Oscar Tracker** é uma solução centralizada que resolve a dispersão de informações durante a temporada de premiações cinematográficas. O sistema cataloga longas-metragens elegíveis ao Oscar a partir de dados públicos (TMDB e OMDb), acompanha onde cada obra está disponível no mercado brasileiro (streaming, aluguel e compra) e consolida a probabilidade competitiva de cada produção por meio de uma métrica proprietária: o **Oscar Buzz Score**.
+O **Oscar Tracker** resolve a dispersão de informações durante a temporada de premiações cinematográficas. O sistema cataloga longas-metragens elegíveis ao Oscar a partir de dados públicos (**TMDB API** e **OMDb API**), acompanha a disponibilidade atual de cada obra no mercado brasileiro via **JustWatch** (assinatura, aluguel e compra) e calcula o índice proprietário **Oscar Buzz Score** (0 a 100).
 
-### Principais Funcionalidades Implementadas
-* **Linha do Tempo da Temporada (C1):** Exibição cronológica dos filmes elegíveis mês a mês, separando obras já lançadas de estreias futuras, com filtros combinados por plataforma de streaming, gênero, faixa de nota e ordenações via índice.
-* **Ficha Técnica & Curadoria (C2):** Modal interativo exibindo sinopse, notas consolidadas (IMDb e Metascore), decomposição do Oscar Buzz Score, elenco principal (Top 10), direção e catálogo onde assistir no Brasil.
-* **Radar de Premiações (C3):** Acompanhamento em tempo real das categorias do Oscar (filme e individuais), exibindo profissionais e títulos cotados, indicados oficiais e vencedores.
-* **Opções de Filtro Dinâmicas (C4):** Listas consolidadas diretamente do banco com edições, gêneros, plataformas e categorias.
-* **Ingestão Automatizada de Dados (A5/A6/A7):** Sincronização e cruzamento periódico entre a API do TMDB e da OMDb com garantias transacionais e tolerância a falhas.
-
----
-
-## 🛠️ Stack Tecnológica
-
-* **Banco de Dados:** [PostgreSQL 16](https://www.postgresql.org/) (Modelagem relacional normalizada em 3FN, transações ACID e índices otimizados).
-* **Backend:** [Python 3.11+](https://www.python.org/) com [FastAPI](https://fastapi.tiangolo.com/) e driver nativo `psycopg` para execução direta de consultas SQL (sem ORM ocultando a lógica).
-* **Frontend:** Interface Web leve renderizada pelo servidor com HTML5, Jinja2 e estilização moderna via [Tailwind CSS](https://tailwindcss.com/) e [Lucide Icons](https://lucide.dev/).
-* **Infraestrutura:** Containerização completa via [Docker Compose](https://docs.docker.com/compose/).
+### Funcionalidades Implementadas (Etapa 3)
+* **C1 — Linha do Tempo da Temporada (`/` e `/api/linha-do-tempo`):** Exibição agrupada mês a mês, separando títulos `LANCADO` e `FUTURO` (atributo derivado RN1), com filtros combinados por edição, mês, status, gênero, plataforma, modalidade, categoria, faixa de nota IMDb (`nota_min`/`nota_max`), busca por título e ordenação via índices.
+* **C2 — Ficha Técnica Consolidada (`/api/filmes/{tmdb_id}` e modal interativo):** Executada em uma única transação somente leitura em nível **`REPEATABLE READ`** (Seção 4.3.3), reunindo sinopse, países, notas (IMDb e Metascore), prêmios preliminares, Buzz Score, elenco principal (Top 10), equipe-chave, candidaturas e catálogo onde assistir no Brasil (com atribuição TMDB/JustWatch e `data_coleta`).
+* **C3 — Radar por Categoria (`/radar` e `/api/radar`):** Acompanhamento por edição, categoria e status (`VENCEDOR`, `INDICADO`, `COTADO`), exibindo filmes e profissionais ordenados por status e Buzz Score.
+* **C4 — Opções de Filtro Dinâmicas (`/api/opcoes-filtro`):** Carrega dinamicamente edições (padrão: edição mais antiga cuja cerimônia ainda não ocorreu), gêneros com filmes na edição, plataformas com ofertas ativas e categorias.
+* **A3, A5, A6 e A7 — Ingestão de Fontes Públicas (`scripts/executar_carga.py`):** Sincronização real via TMDB e OMDb com PostgreSQL *advisory lock*, transação por filme, retry exponencial (HTTP 429/5xx), checkpoint e fila de quarentena (disjuntor >20%).
+* **A8 e A9 — Curadoria Transacional (`POST /api/candidaturas` e `PATCH /api/candidaturas/status`):** Registro com `SELECT ... FOR UPDATE` na linha do filme (e busca de crédito fora do recorte na TMDB antes de abrir a transação) e atualização otimista condicionada ao status anterior (`WHERE status = status_anterior`).
 
 ---
 
-## 📁 Estrutura do Projeto
+## Stack Tecnológica
+
+* **Banco de Dados:** PostgreSQL 16 (esquema relacional em 3FN, índices não-redundantes e triggers PL/pgSQL garantindo RN6, RN8, RN10, RN12, RN13 e RN14).
+* **Backend:** Python 3.11+ com FastAPI e driver nativo `psycopg` (SQL explícito, sem ORM).
+* **Frontend:** HTML5 + Jinja2 + Tailwind CSS + Lucide Icons + JavaScript assíncrono para o modal C2.
+* **Infraestrutura:** Docker Compose.
+
+---
+
+## Estrutura do Projeto
 
 ```text
 oscar-tracker/
 ├── app/
-│   ├── static/           # Arquivos estáticos (CSS customizado, JS assíncrono para o modal C2)
-│   ├── templates/        # Templates Jinja2 (base.html, index.html, radar.html)
-│   ├── config.py         # Configurações e variáveis de ambiente
-│   ├── database.py       # Conexão e pool de sessões PostgreSQL (psycopg3)
-│   └── main.py           # Aplicação FastAPI com consultas SQL nativas (C1, C2, C3, C4)
+│   ├── static/
+│   │   ├── css/style.css        # Estilos auxiliares
+│   │   └── js/main.js           # Modal assíncrono da função C2 e fallback de pôster
+│   ├── templates/
+│   │   ├── base.html            # Layout base com navegação e atribuição TMDB/JustWatch/OMDb
+│   │   ├── index.html           # Painel C1 (Linha do Tempo mês a mês + filtros C4)
+│   │   ├── radar.html           # Painel C3 (Radar por Categoria)
+│   │   └── erro_db.html         # Tela explícita HTTP 503 quando o PostgreSQL está offline
+│   ├── config.py                # Leitura de variáveis do .env
+│   ├── database.py              # Conexão PostgreSQL e controle de isolamento (REPEATABLE READ)
+│   └── main.py                  # Aplicação FastAPI (C1–C4 e A8–A9)
 ├── database/
-│   ├── ddl.sql           # Esquema relacional DDL (3FN), chaves e restrições CHECK
-│   ├── indices.sql       # Índices B-Tree e parciais para otimização de C1 a C4
-│   └── seed.sql          # Carga inicial de edições, categorias e gêneros com pesos
+│   ├── ddl.sql                  # Esquema DDL (3FN), chaves, CHECKs, unicidade parcial e triggers
+│   ├── indices.sql              # Índices B-Tree não-redundantes alinhados a C1–C4
+│   └── seed.sql                 # Carga de referência: edições (2024–2027), 20 gêneros e 20 categorias
 ├── scripts/
-│   ├── buzz_score.py     # Algoritmo matemático de cálculo do Oscar Buzz Score
-│   ├── carga_tmdb.py     # Ingestão de filmes, créditos, datas e provedores BR
-│   ├── carga_omdb.py     # Coleta de notas críticas, prêmios e recálculo
-│   └── executar_carga.py # Script unificado de carga (suporta --live e --demo)
-├── docker-compose.yml    # Orquestração do PostgreSQL e volumes
-├── requirements.txt      # Dependências Python
-├── .env.example          # Modelo de variáveis de ambiente
-└── README.md             # Documentação do projeto
+│   ├── buzz_score.py            # Algoritmo do Oscar Buzz Score (RN7)
+│   ├── controle_carga.py        # Retry HTTP, checkpoint, quarentena JSONL e advisory lock
+│   ├── carga_tmdb.py            # Rotinas A3 (plataformas), A5 (filmes/créditos) e A7 (streaming BR)
+│   ├── carga_omdb.py            # Rotina A6 (notas IMDb/Metascore, prêmios e gênero Biografia)
+│   └── executar_carga.py        # CLI unificada (--live padrão e --demo offline)
+├── docker-compose.yml           # Orquestração do PostgreSQL 16 com inicialização automática
+├── requirements.txt             # Dependências Python
+├── .env.example                 # Modelo de variáveis de ambiente
+└── README.md                    # Guia de execução em máquina limpa
 ```
 
 ---
 
-## 🚀 Como Executar em Máquina Limpa (Passo a Passo)
+## Como Executar em Máquina Limpa (Passo a Passo)
 
-### 1. Clonar o Repositório e Configurar Ambiente
+### 1. Clonar e configurar variáveis de ambiente
 ```bash
 git clone https://github.com/Pereira-Sousa/oscar-tracker.git
 cd oscar-tracker
 
-# Copiar arquivo de variáveis de ambiente
+# Linux/macOS:
 cp .env.example .env
+# Windows (PowerShell):
+Copy-Item .env.example .env
 ```
+Edite o `.env` caso queira informar suas chaves `TMDB_API_KEY` e `OMDB_API_KEY` para executar a carga real das APIs públicas.
 
 ---
 
-### 2. Inicializar o Banco de Dados (PostgreSQL 16)
+### 2. Subir o Banco de Dados (PostgreSQL 16)
 
-#### Opção A: Via Docker Compose (Mais Recomendado)
-O `docker-compose.yml` inicializa automaticamente o PostgreSQL 16 e executa na primeira inicialização o DDL (`01_ddl.sql`), os índices (`02_indices.sql`) e a carga inicial de referência (`03_seed.sql`):
+#### Opção A: Via Docker Compose (Recomendado)
+O `docker-compose.yml` sobe o PostgreSQL 16 e executa automaticamente `ddl.sql`, `indices.sql` e `seed.sql` na primeira inicialização:
 ```bash
 docker compose up -d
 ```
+*(Para recriar o banco do zero após mudanças no DDL, execute `docker compose down -v && docker compose up -d`.)*
 
 #### Opção B: Via PostgreSQL Local
-Caso possua PostgreSQL local instalado:
+Crie o usuário/banco alinhados ao `.env` (padrão: `POSTGRES_USER=oscar_user`, `POSTGRES_DB=oscar_tracker`) ou ajuste o `.env` para o usuário local (ex.: `postgres`), e aplique os scripts na ordem:
 ```bash
-createdb -U postgres oscar_tracker
-psql -U postgres -d oscar_tracker -f database/ddl.sql
-psql -U postgres -d oscar_tracker -f database/indices.sql
-psql -U postgres -d oscar_tracker -f database/seed.sql
+createdb -U oscar_user oscar_tracker
+psql -U oscar_user -d oscar_tracker -f database/ddl.sql
+psql -U oscar_user -d oscar_tracker -f database/indices.sql
+psql -U oscar_user -d oscar_tracker -f database/seed.sql
 ```
 
 ---
@@ -95,7 +107,6 @@ python -m venv venv
 # Linux/macOS:
 source venv/bin/activate
 
-# Instalar pacotes
 pip install -r requirements.txt
 ```
 
@@ -103,16 +114,23 @@ pip install -r requirements.txt
 
 ### 4. Popular o Banco de Dados
 
-#### A. Carga Imediata de Avaliação (`--demo`)
-> **Recomendado para correção imediata do trabalho:** Popula o banco com obras reais da temporada 2026 (Duna: Parte 2, Anora, Conclave, O Brutalista, Divertida Mente 2) com notas, streamings no Brasil, elenco e candidaturas:
+#### Opção A: Carga Real via APIs Públicas (`--live`, modo padrão)
+Com `TMDB_API_KEY` (e opcionalmente `OMDB_API_KEY`) configuradas no `.env`, executa a cadeia **A3 → A5 → A6 → A7**:
 ```bash
-python scripts/executar_carga.py --demo
+# Carga da temporada vigente (Edição 2027) com limite rápido de 30 filmes para teste/apresentação
+python scripts/executar_carga.py --ano 2027 --limite 30
+
+# Carga completa da edição (piso padrão de popularidade >= 5.0)
+python scripts/executar_carga.py --ano 2027
+
+# Executar apenas uma etapa específica (plataformas | tmdb | omdb | streaming)
+python scripts/executar_carga.py --ano 2027 --etapa streaming
 ```
 
-#### B. Carga em Tempo Real via APIs (`--live`)
-Caso informe suas chaves no `.env` (`TMDB_API_KEY` e `OMDB_API_KEY`):
+#### Opção B: Carga de Amostra Offline (`--demo`)
+Para avaliação imediata sem chaves de API externas. Popula **17 obras distribuídas nas edições 2024, 2025 e 2027** (incluindo títulos `LANCADO` e `FUTURO`), respeitando integralmente todas as constraints e triggers do banco (`RN1–RN15`):
 ```bash
-python scripts/executar_carga.py --ano 2026
+python scripts/executar_carga.py --demo
 ```
 
 ---
@@ -121,50 +139,51 @@ python scripts/executar_carga.py --ano 2026
 ```bash
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
-Acesse no seu navegador:  
-👉 **`http://localhost:8000`**
 
-* **`/`** — Painel Linha do Tempo da Temporada (Função C1 e filtros C4) e Modal da Ficha Técnica (Função C2).
-* **`/radar`** — Radar Oficial de Premiações por Categoria (Função C3).
-* **`/api/filmes/{tmdb_id}`** — Retorno em JSON estruturado da ficha técnica completa.
+Acesse no navegador:
+* **`http://localhost:8000/`** — Linha do Tempo dos Elegíveis (C1 + C4) e Modal da Ficha Técnica (C2).
+* **`http://localhost:8000/radar`** — Radar Oficial por Categoria (C3).
+* **`http://localhost:8000/docs`** — Documentação interativa Swagger/OpenAPI para testar todos os endpoints (`GET /api/linha-do-tempo`, `GET /api/filmes/{tmdb_id}`, `GET /api/radar`, `POST /api/candidaturas`, `PATCH /api/candidaturas/status`).
+
+#### Exemplos de Curadoria Transacional (A8 e A9)
+```bash
+# A8: Registrar candidatura (com SELECT ... FOR UPDATE)
+curl -X POST http://localhost:8000/api/candidaturas \
+  -H "Content-Type: application/json" \
+  -d '{"tmdb_id": 1234731, "id_categoria": 1, "status": "COTADO"}'
+
+# A9: Avançar status (UPDATE otimista condicionado ao status anterior)
+curl -X PATCH http://localhost:8000/api/candidaturas/status \
+  -H "Content-Type: application/json" \
+  -d '{"tmdb_id": 1234731, "id_categoria": 1, "seq_candidatura": 1, "status_anterior": "COTADO", "novo_status": "INDICADO"}'
+```
 
 ---
 
-## 🧮 Algoritmo do Oscar Buzz Score
+## Algoritmo do Oscar Buzz Score (RN7)
 
-Implementado em `scripts/buzz_score.py`, o índice consolidado varia de `0.00` a `100.00` e pondera 5 componentes de acordo com a proximidade histórica com as escolhas da Academia:
+Implementado em `scripts/buzz_score.py`, normaliza cada componente disponível para a escala `0..100` e redistribui proporcionalmente os pesos quando algum componente é nulo (ex.: filmes `FUTURO` usam apenas `G` e `P`, com divisor `0.30`):
 
-$$\text{Score} = \frac{\sum (Peso_i \times Valor_i)}{\sum Peso_i}$$
+$$\text{Score} = \frac{\sum (\text{Peso}_i \times \text{Valor}_i)}{\sum \text{Peso}_i}$$
 
-| Componente | Métrica Utilizada | Peso Base | Normalização (0 a 100) |
+| Componente | Métrica | Peso Base | Normalização (0 a 100) |
 | :--- | :--- | :---: | :--- |
-| **C (Crítica)** | Metascore | 0.35 | Valor nominal do Metascore (0 a 100) |
-| **F (Prêmios)** | Histórico OMDb | 0.20 | $\min(100, 10 \times \text{Vitórias} + 3 \times \text{Indicações})$ |
-| **G (Gênero)** | Afinidade Histórica | 0.20 | Média dos pesos dos gêneros da obra $\times 100$ |
-| **A (Público)** | Nota IMDb | 0.15 | $\text{imdb\_rating} \times 10$ |
-| **P (Popularidade)**| TMDB Popularity | 0.10 | $\min\left(100, \frac{\ln(1 + \text{pop})}{\ln(1 + 500)} \times 100\right)$ |
+| **C (Crítica)** | Metascore (OMDb) | `0.35` | Valor nominal (0 a 100) |
+| **F (Prêmios)** | Awards (OMDb) | `0.20` | $\min(100, 10 \times V + 3 \times I)$ |
+| **G (Gênero)** | `peso_academia` (RN2) | `0.20` | Média dos pesos dos gêneros $\times 100$ |
+| **A (Público)** | Nota IMDb (OMDb) | `0.15` | $\text{imdb\_rating} \times 10$ |
+| **P (Popularidade)** | TMDB Popularity | `0.10` | $\min\left(100, \frac{\ln(1 + \text{pop})}{\ln(1 + 500)} \times 100\right)$ |
 
 ---
 
-## 📐 Projeto de Dados & Normalização (3FN)
+## Política de Versionamento (Git Flow)
 
-O esquema relacional implementado em `database/ddl.sql` segue rigorosamente a **Terceira Forma Normal (3FN)**:
-1. **1FN:** Todos os atributos são atômicos. O atributo multivalorado de países de origem de um filme foi decomposto na relação `filme_pais_origem (tmdb_id, codigo_pais)`.
-2. **2FN:** Está em 1FN e nenhum atributo não-chave depende de parte de uma chave primária composta (como em `candidatura` e `disponibilidade`).
-3. **3FN:** Está em 2FN e todos os atributos não-chave dependem exclusivamente e diretamente da chave primária (sem dependências transitivas).
+* `main`: Branch principal estável e auditada.
+* `feature/<nome-da-etapa>`: Branches de desenvolvimento derivadas para revisão prévia antes do merge (`git merge --no-ff`).
 
 ---
 
-## 🌿 Política de Versionamento (Git Flow)
-
-Este repositório adota um fluxo de trabalho baseado em branches de funcionalidade para garantir rastreabilidade e integridade do código:
-* `main`: Branch de produção / código estável e auditado.
-* `feature/<nome-da-etapa>`: Cópias temporárias derivadas de `main` onde o desenvolvimento de cada entrega/módulo é realizado.
-* **Regra de Integração:** Nenhuma alteração é comitada diretamente na `main`. Todo novo recurso é desenvolvido em uma branch de funcionalidade e integrado à `main` via merge formal (`git merge --no-ff`).
-
----
-
-## 👥 Equipe do Projeto
+## Equipe do Projeto
 
 * Clécio Gabriel de Oliveira Felix
 * Lucas Emanuel da Paz Ribeiro

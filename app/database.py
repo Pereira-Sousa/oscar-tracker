@@ -1,38 +1,19 @@
+from contextlib import contextmanager
+from typing import Optional
 import psycopg
 from psycopg.rows import dict_row
-from contextlib import contextmanager
-import time
+
 from app.config import settings
 
-_pg_available = None
-_last_check = 0
+VALID_ISOLATION_LEVELS = {
+    "READ COMMITTED",
+    "REPEATABLE READ",
+    "SERIALIZABLE",
+}
 
-def is_postgres_available() -> bool:
-    global _pg_available, _last_check
-    now = time.time()
-    # Cacheia o status por 10 segundos para nao travar requisicoes caso o PostgreSQL esteja offline
-    if _pg_available is not None and (now - _last_check) < 10:
-        return _pg_available
-
-    try:
-        with psycopg.connect(
-            host=settings.POSTGRES_HOST,
-            port=settings.POSTGRES_PORT,
-            dbname=settings.POSTGRES_DB,
-            user=settings.POSTGRES_USER,
-            password=settings.POSTGRES_PASSWORD,
-            connect_timeout=1
-        ) as conn:
-            _pg_available = True
-            _last_check = now
-            return True
-    except Exception:
-        _pg_available = False
-        _last_check = now
-        return False
 
 def get_connection():
-    """Retorna uma nova conexao com o PostgreSQL."""
+    """Retorna uma nova conexao com o PostgreSQL com row_factory=dict_row."""
     return psycopg.connect(
         host=settings.POSTGRES_HOST,
         port=settings.POSTGRES_PORT,
@@ -40,21 +21,39 @@ def get_connection():
         user=settings.POSTGRES_USER,
         password=settings.POSTGRES_PASSWORD,
         row_factory=dict_row,
-        connect_timeout=1
+        connect_timeout=3,
     )
 
-@contextmanager
-def get_db_cursor(commit: bool = True):
-    """Context manager para operacoes de banco com commit e rollback automaticos."""
-    if not is_postgres_available():
-        raise psycopg.OperationalError("PostgreSQL indisponivel no momento em localhost:5432.")
 
+@contextmanager
+def get_db_cursor(
+    commit: bool = True,
+    isolation_level: Optional[str] = None,
+    read_only: bool = False,
+):
+    """
+    Context manager para operacoes de banco com commit/rollback automaticos.
+    Suporta configuracao explicita de nivel de isolamento e modo READ ONLY
+    (ex.: REPEATABLE READ READ ONLY para a consulta C2 - Secao 4.3.3).
+    """
     conn = get_connection()
     try:
         with conn.cursor() as cur:
+            if isolation_level or read_only:
+                clausulas = []
+                if isolation_level:
+                    nivel = isolation_level.upper().strip()
+                    if nivel not in VALID_ISOLATION_LEVELS:
+                        raise ValueError(f"Nível de isolamento inválido: {isolation_level}")
+                    clausulas.append(f"ISOLATION LEVEL {nivel}")
+                if read_only:
+                    clausulas.append("READ ONLY")
+                cur.execute(f"SET TRANSACTION {', '.join(clausulas)};")
             yield cur
-        if commit:
+        if commit and not read_only:
             conn.commit()
+        else:
+            conn.rollback()
     except Exception:
         conn.rollback()
         raise
