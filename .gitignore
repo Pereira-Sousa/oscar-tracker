@@ -28,10 +28,11 @@ wheels/
 .env
 .env.local
 
-# Banco de dados e Docker
+# Banco de dados, Docker e Estado de Carga
 *.sqlite3
 pgdata/
 postgres-data/
+scripts/.state/
 
 # IDE e Sistema Operacional
 .vscode/
