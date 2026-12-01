@@ -160,6 +160,33 @@ curl -X PATCH http://localhost:8000/api/candidaturas/status \
 
 ---
 
+## Solução de Problemas Rápida (Troubleshooting)
+
+* **Porta `5432` já está em uso na máquina (`Bind for 0.0.0.0:5432 failed`):**
+  Altere `POSTGRES_PORT=5433` no arquivo `.env` e rode novamente:
+  ```bash
+  docker compose up -d --force-recreate
+  ```
+  Tanto o `docker-compose.yml` quanto a aplicação (`app/config.py`) passarão a usar automaticamente a porta `5433`.
+
+* **Alternativa sem Python local (executar a aplicação também via Docker):**
+  Caso não queira configurar `venv` local (ou encontre incompatibilidade de compilação de pacotes no Windows/MSYS2), após subir o banco com `docker compose up -d`, execute a aplicação e a carga diretamente em um container `python:3.12-slim` conectado à rede do Docker Compose:
+  ```bash
+  docker run -d --name oscar_tracker_app \
+    --network oscar-tracker_default \
+    -p 8000:8000 \
+    -v "${PWD}:/app" -w /app \
+    -e POSTGRES_HOST=db -e POSTGRES_PORT=5432 \
+    -e POSTGRES_USER=oscar_user -e POSTGRES_PASSWORD=oscar_secret -e POSTGRES_DB=oscar_tracker \
+    python:3.12-slim sh -c "pip install --no-cache-dir -r requirements.txt && python scripts/executar_carga.py --demo && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+  ```
+  Para rodar a carga `--live` nesse container (usando as chaves do `.env`):
+  ```bash
+  docker exec -it oscar_tracker_app python scripts/executar_carga.py --ano 2027 --limite 30
+  ```
+
+---
+
 ## Algoritmo do Oscar Buzz Score (RN7)
 
 Implementado em `scripts/buzz_score.py`, normaliza cada componente disponível para a escala `0..100` e redistribui proporcionalmente os pesos quando algum componente é nulo (ex.: filmes `FUTURO` usam apenas `G` e `P`, com divisor `0.30`):
