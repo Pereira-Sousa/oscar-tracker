@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto my-12 bg-slate-900 border border-red-500/30 rounded-2xl p-8 shadow-2xl space-y-5">
+    <div class="flex items-center space-x-3 text-red-400">
+        <span class="p-3 bg-red-500/10 border border-red-500/30 rounded-xl">
+            <i data-lucide="database-zap" class="w-7 h-7"></i>
+        </span>
+        <div>
+            <h1 class="text-xl font-extrabold text-white">PostgreSQL indisponível</h1>
+            <p class="text-xs font-mono text-red-300/80">HTTP 503 · Conexão com o banco de dados não estabelecida</p>
+        </div>
+    </div>
+
+    <p class="text-sm text-slate-300 leading-relaxed">
+        O Oscar Tracker consulta exclusivamente o banco relacional PostgreSQL 16 (sem dados simulados em memória).
+        Inicie o serviço do banco e popule os dados antes de recarregar a página:
+    </p>
+
+    <pre class="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs text-amber-300 font-mono overflow-x-auto">docker compose up -d
+python scripts/executar_carga.py --demo
+# ou carga real via APIs públicas (TMDB + OMDb):
+python scripts/executar_carga.py --ano 2027 --limite 30</pre>
+
+    {% if erro_detalhe %}
+    <details class="text-xs text-slate-500">
+        <summary class="cursor-pointer hover:text-slate-300">Detalhes técnicos da exceção</summary>
+        <p class="mt-2 font-mono bg-slate-950 p-3 rounded-lg border border-slate-800 break-all">{{ erro_detalhe }}</p>
+    </details>
+    {% endif %}
+
+    <div class="pt-2">
+        <a href="/" class="inline-flex items-center px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition-colors">
+            <i data-lucide="refresh-cw" class="w-4 h-4 mr-1.5"></i> Tentar novamente
+        </a>
+    </div>
+</div>
+{% endblock %}
