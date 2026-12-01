@@ -3,31 +3,33 @@
 -- CARGA INICIAL (SEED) DE DADOS DE REFERÊNCIA
 --
 -- Contém:
--- 1. Edições do Oscar (2026 e 2025 para histórico)
--- 2. Gêneros cinematográficos oficiais com TMDB IDs e Pesos da Academia (RN2)
--- 3. Categorias oficiais acompanhadas pelo sistema (RN12, RN15)
+--   1. Edições do Oscar (2024, 2025, 2026 e 2027 - temporada vigente em 2026.2)
+--   2. Gêneros cinematográficos oficiais com TMDB IDs e Pesos da Academia (RN2)
+--   3. Categorias oficiais acompanhadas pelo sistema (RN12, RN15)
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
--- 1. EDIÇÕES (Temporadas)
+-- 1. EDIÇÕES (Temporadas do Oscar conforme regulamento da AMPAS - RN8, RN14)
 -- ----------------------------------------------------------------------------
 INSERT INTO edicao (ano_edicao, inicio_elegibilidade, fim_elegibilidade, data_cerimonia)
-VALUES 
+VALUES
+    (2024, '2023-01-01', '2023-12-31', '2024-03-10'),
     (2025, '2024-01-01', '2024-12-31', '2025-03-02'),
-    (2026, '2025-01-01', '2025-12-31', '2026-03-08')
-ON CONFLICT (ano_edicao) DO UPDATE 
+    (2026, '2025-01-01', '2025-12-31', '2026-03-15'),
+    (2027, '2026-01-01', '2026-12-31', '2027-03-14')
+ON CONFLICT (ano_edicao) DO UPDATE
 SET inicio_elegibilidade = EXCLUDED.inicio_elegibilidade,
     fim_elegibilidade = EXCLUDED.fim_elegibilidade,
     data_cerimonia = EXCLUDED.data_cerimonia;
 
 -- ----------------------------------------------------------------------------
 -- 2. GÊNEROS CINEMATOGRÁFICOS E PESOS DE AFINIDADE COM O OSCAR (RN2)
--- Valores definidos na Seção 2.2 (página 9) do projeto de dados.
+-- Valores definidos na Seção 2.2 (página 9) do documento do projeto.
 -- ----------------------------------------------------------------------------
 INSERT INTO genero (tmdb_genre_id, nome, peso_academia)
 VALUES
     (18,    'Drama',             1.00),
-    (NULL,  'Biografia',         0.90), -- Origem OMDb API
+    (NULL,  'Biografia',         0.90), -- Origem OMDb API (sem ID na TMDB)
     (36,    'História',          0.80),
     (10752, 'Guerra',            0.70),
     (16,    'Animação',          0.60),
@@ -46,13 +48,14 @@ VALUES
     (28,    'Ação',              0.20),
     (27,    'Terror',            0.20),
     (10770, 'Cinema TV',         0.00)
-ON CONFLICT (nome) DO UPDATE 
+ON CONFLICT (nome) DO UPDATE
 SET tmdb_genre_id = EXCLUDED.tmdb_genre_id,
     peso_academia = EXCLUDED.peso_academia;
 
 -- ----------------------------------------------------------------------------
 -- 3. CATEGORIAS DE PREMIAÇÃO OFICIAIS (RN12, RN15)
 -- Categorias com janela padrão da temporada (Seção 4.3.1, página 33).
+-- Exclui curtas-metragens e Melhor Filme Internacional conforme RN15.
 -- ----------------------------------------------------------------------------
 
 -- Categorias de escopo FILME
