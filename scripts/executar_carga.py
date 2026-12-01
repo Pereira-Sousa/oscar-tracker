@@ -1,22 +1,37 @@
 """
-Script Unificado de Execucao de Cargas e Populacao do Banco de Dados
-Suporta modo --live (consumo direto de APIs com chaves) e modo --demo (carga de amostra oficial
-para avaliacao em maquina limpa sem dependencia de chaves externas).
+Script Unificado de Execucao de Cargas e Populacao do Banco de Dados (Etapa 3: A3, A5, A6, A7).
+
+Modos de execucao:
+  1. Modo --live (padrao): consome as APIs publicas da TMDB e da OMDb usando as chaves do .env,
+     na ordem A3 -> A5 -> A6 -> A7, com advisory lock no PostgreSQL, transacao por filme,
+     checkpoint e fila de quarentena.
+  2. Modo --demo: popula amostra offline coerente com todas as RNs (edicoes 2024, 2025 e 2027,
+     incluindo estreias LANCADAS e FUTURAS) para testes rapidos sem chaves de API.
 """
 import argparse
-import sys
 import os
+import sys
+from typing import Optional
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from app.config import settings
-from app.database import get_db_cursor
-from scripts.carga_tmdb import carregar_plataformas_tmdb, sincronizar_filme_tmdb
-from scripts.carga_omdb import atualizar_filme_omdb
+from app.database import get_connection, get_db_cursor
 from scripts.buzz_score import calcular_oscar_buzz_score
+from scripts.carga_omdb import atualizar_avaliacoes_criticas
+from scripts.carga_tmdb import (
+    atualizar_catalogo_streaming,
+    carregar_plataformas_tmdb,
+    sincronizar_filmes_temporada,
+)
+from scripts.controle_carga import adquirir_trava_carga
 
 AMOSTRA_FILMES_DEMO = [
+    # ========================================================================
+    # EDICAO 2025 (Janela: 2024-01-01 a 2024-12-31 | Cerimonia: 2025-03-02)
+    # ========================================================================
     {
+        "ano_edicao": 2025,
         "tmdb_id": 693134,
         "imdb_id": "tt15239678",
         "titulo": "Duna: Parte 2",
@@ -34,28 +49,29 @@ AMOSTRA_FILMES_DEMO = [
         "streamings": [
             {"provider_id": 1899, "nome": "Max", "modalidade": "ASSINATURA", "logo": "/fksCUZ9QDWZMUwL2Lg3voCKfl8.jpg"},
             {"provider_id": 2, "nome": "Apple TV", "modalidade": "ALUGUEL", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"},
-            {"provider_id": 3, "nome": "Google Play", "modalidade": "COMPRA", "logo": "/tbEdFQDwx5LEVr8Wp68X09DTUm1.jpg"}
+            {"provider_id": 3, "nome": "Google Play", "modalidade": "COMPRA", "logo": "/tbEdFQDwx5LEVr8Wp68X09DTUm1.jpg"},
         ],
         "elenco": [
             {"person_id": 1190668, "nome": "Timothée Chalamet", "char": "Paul Atreides", "ordem": 1},
             {"person_id": 505710, "nome": "Zendaya", "char": "Chani", "ordem": 2},
             {"person_id": 1373737, "nome": "Florence Pugh", "char": "Princesa Irulan", "ordem": 3},
-            {"person_id": 932967, "nome": "Austin Butler", "char": "Feyd-Rautha", "ordem": 4}
+            {"person_id": 932967, "nome": "Austin Butler", "char": "Feyd-Rautha", "ordem": 4},
         ],
         "equipe": [
             {"person_id": 137427, "nome": "Denis Villeneuve", "funcao": "DIRETOR"},
             {"person_id": 137427, "nome": "Denis Villeneuve", "funcao": "ROTEIRISTA"},
             {"person_id": 947, "nome": "Hans Zimmer", "funcao": "COMPOSITOR"},
-            {"person_id": 60515, "nome": "Greig Fraser", "funcao": "DIRETOR_FOTOGRAFIA"}
+            {"person_id": 60515, "nome": "Greig Fraser", "funcao": "DIRETOR_FOTOGRAFIA"},
         ],
         "candidaturas": [
-            {"categoria": "Melhor Filme", "status": "VENCEDOR"},
-            {"categoria": "Melhor Direção", "status": "INDICADO", "person_id": 137427},
-            {"categoria": "Melhor Fotografia", "status": "VENCEDOR", "person_id": 60515},
-            {"categoria": "Melhor Trilha Sonora Original", "status": "INDICADO", "person_id": 947}
-        ]
+            {"categoria": "Melhor Filme", "status": "INDICADO"},
+            {"categoria": "Melhor Som", "status": "VENCEDOR"},
+            {"categoria": "Melhores Efeitos Visuais", "status": "VENCEDOR"},
+            {"categoria": "Melhor Fotografia", "status": "INDICADO", "person_id": 60515},
+        ],
     },
     {
+        "ano_edicao": 2025,
         "tmdb_id": 1064213,
         "imdb_id": "tt27054320",
         "titulo": "Anora",
@@ -67,32 +83,34 @@ AMOSTRA_FILMES_DEMO = [
         "popularidade": 210.0,
         "imdb_rating": 8.0,
         "metascore": 91,
-        "premios_texto": "Won Palme d'Or at Cannes. 48 wins & 75 nominations.",
+        "premios_texto": "Won 5 Oscars. Another 48 wins & 75 nominations.",
         "paises": ["US"],
         "generos": ["Comédia", "Drama", "Romance"],
         "streamings": [
             {"provider_id": 2, "nome": "Apple TV", "modalidade": "ALUGUEL", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"},
-            {"provider_id": 3, "nome": "Google Play", "modalidade": "ALUGUEL", "logo": "/tbEdFQDwx5LEVr8Wp68X09DTUm1.jpg"}
+            {"provider_id": 3, "nome": "Google Play", "modalidade": "ALUGUEL", "logo": "/tbEdFQDwx5LEVr8Wp68X09DTUm1.jpg"},
         ],
         "elenco": [
             {"person_id": 2043681, "nome": "Mikey Madison", "char": "Anora", "ordem": 1},
             {"person_id": 2577607, "nome": "Mark Eydelshteyn", "char": "Ivan", "ordem": 2},
-            {"person_id": 1493414, "nome": "Yura Borisov", "char": "Igor", "ordem": 3}
+            {"person_id": 1493414, "nome": "Yura Borisov", "char": "Igor", "ordem": 3},
         ],
         "equipe": [
             {"person_id": 64673, "nome": "Sean Baker", "funcao": "DIRETOR"},
             {"person_id": 64673, "nome": "Sean Baker", "funcao": "ROTEIRISTA"},
-            {"person_id": 64673, "nome": "Sean Baker", "funcao": "MONTADOR"}
+            {"person_id": 64673, "nome": "Sean Baker", "funcao": "MONTADOR"},
         ],
         "candidaturas": [
-            {"categoria": "Melhor Filme", "status": "INDICADO"},
-            {"categoria": "Melhor Direção", "status": "INDICADO", "person_id": 64673},
-            {"categoria": "Melhor Atriz", "status": "INDICADO", "person_id": 2043681},
+            {"categoria": "Melhor Filme", "status": "VENCEDOR"},
+            {"categoria": "Melhor Direção", "status": "VENCEDOR", "person_id": 64673},
+            {"categoria": "Melhor Atriz", "status": "VENCEDOR", "person_id": 2043681},
             {"categoria": "Melhor Ator Coadjuvante", "status": "INDICADO", "person_id": 1493414},
-            {"categoria": "Melhor Roteiro Original", "status": "INDICADO", "person_id": 64673}
-        ]
+            {"categoria": "Melhor Roteiro Original", "status": "VENCEDOR", "person_id": 64673},
+            {"categoria": "Melhor Montagem", "status": "VENCEDOR", "person_id": 64673},
+        ],
     },
     {
+        "ano_edicao": 2025,
         "tmdb_id": 974576,
         "imdb_id": "tt20215234",
         "titulo": "Conclave",
@@ -104,31 +122,32 @@ AMOSTRA_FILMES_DEMO = [
         "popularidade": 178.0,
         "imdb_rating": 7.8,
         "metascore": 79,
-        "premios_texto": "Won 22 wins & 64 nominations.",
+        "premios_texto": "Won 1 Oscar. Another 22 wins & 64 nominations.",
         "paises": ["GB", "US"],
         "generos": ["Drama", "Mistério", "Thriller"],
         "streamings": [
-            {"provider_id": 119, "nome": "Prime Video", "modalidade": "ASSINATURA", "logo": "/emthp39XA2zahYni5Yj810ehkn7.jpg"}
+            {"provider_id": 119, "nome": "Prime Video", "modalidade": "ASSINATURA", "logo": "/emthp39XA2zahYni5Yj810ehkn7.jpg"},
         ],
         "elenco": [
             {"person_id": 5469, "nome": "Ralph Fiennes", "char": "Cardeal Thomas Lawrence", "ordem": 1},
             {"person_id": 8784, "nome": "Stanley Tucci", "char": "Cardeal Bellini", "ordem": 2},
             {"person_id": 388, "nome": "John Lithgow", "char": "Cardeal Tremblay", "ordem": 3},
-            {"person_id": 1269, "nome": "Isabella Rossellini", "char": "Irmã Agnes", "ordem": 4}
+            {"person_id": 1269, "nome": "Isabella Rossellini", "char": "Irmã Agnes", "ordem": 4},
         ],
         "equipe": [
             {"person_id": 90708, "nome": "Edward Berger", "funcao": "DIRETOR"},
             {"person_id": 1279, "nome": "Peter Straughan", "funcao": "ROTEIRISTA"},
-            {"person_id": 1083989, "nome": "Volker Bertelmann", "funcao": "COMPOSITOR"}
+            {"person_id": 1083989, "nome": "Volker Bertelmann", "funcao": "COMPOSITOR"},
         ],
         "candidaturas": [
-            {"categoria": "Melhor Filme", "status": "COTADO"},
-            {"categoria": "Melhor Ator", "status": "COTADO", "person_id": 5469},
-            {"categoria": "Melhor Atriz Coadjuvante", "status": "COTADO", "person_id": 1269},
-            {"categoria": "Melhor Roteiro Adaptado", "status": "COTADO", "person_id": 1279}
-        ]
+            {"categoria": "Melhor Filme", "status": "INDICADO"},
+            {"categoria": "Melhor Ator", "status": "INDICADO", "person_id": 5469},
+            {"categoria": "Melhor Atriz Coadjuvante", "status": "INDICADO", "person_id": 1269},
+            {"categoria": "Melhor Roteiro Adaptado", "status": "VENCEDOR", "person_id": 1279},
+        ],
     },
     {
+        "ano_edicao": 2025,
         "tmdb_id": 845781,
         "imdb_id": "tt28259169",
         "titulo": "O Brutalista",
@@ -140,30 +159,32 @@ AMOSTRA_FILMES_DEMO = [
         "popularidade": 165.0,
         "imdb_rating": 8.1,
         "metascore": 88,
-        "premios_texto": "Won Silver Lion Venice Film Festival. 35 wins & 58 nominations.",
+        "premios_texto": "Won 3 Oscars. Another 35 wins & 58 nominations.",
         "paises": ["US", "GB", "HU"],
         "generos": ["Drama", "História"],
         "streamings": [
-            {"provider_id": 2, "nome": "Apple TV", "modalidade": "ALUGUEL", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"}
+            {"provider_id": 2, "nome": "Apple TV", "modalidade": "ALUGUEL", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"},
         ],
         "elenco": [
             {"person_id": 228, "nome": "Adrien Brody", "char": "László Tóth", "ordem": 1},
             {"person_id": 10569, "nome": "Felicity Jones", "char": "Erzsébet Tóth", "ordem": 2},
-            {"person_id": 1283, "nome": "Guy Pearce", "char": "Harrison Lee Van Buren", "ordem": 3}
+            {"person_id": 1283, "nome": "Guy Pearce", "char": "Harrison Lee Van Buren", "ordem": 3},
         ],
         "equipe": [
             {"person_id": 23689, "nome": "Brady Corbet", "funcao": "DIRETOR"},
             {"person_id": 23689, "nome": "Brady Corbet", "funcao": "ROTEIRISTA"},
-            {"person_id": 1205304, "nome": "Daniel Blumberg", "funcao": "COMPOSITOR"}
+            {"person_id": 1205304, "nome": "Daniel Blumberg", "funcao": "COMPOSITOR"},
         ],
         "candidaturas": [
-            {"categoria": "Melhor Filme", "status": "COTADO"},
-            {"categoria": "Melhor Direção", "status": "COTADO", "person_id": 23689},
-            {"categoria": "Melhor Ator", "status": "COTADO", "person_id": 228},
-            {"categoria": "Melhor Roteiro Original", "status": "COTADO", "person_id": 23689}
-        ]
+            {"categoria": "Melhor Filme", "status": "INDICADO"},
+            {"categoria": "Melhor Direção", "status": "INDICADO", "person_id": 23689},
+            {"categoria": "Melhor Ator", "status": "VENCEDOR", "person_id": 228},
+            {"categoria": "Melhor Trilha Sonora Original", "status": "VENCEDOR", "person_id": 1205304},
+            {"categoria": "Melhor Roteiro Original", "status": "INDICADO", "person_id": 23689},
+        ],
     },
     {
+        "ano_edicao": 2025,
         "tmdb_id": 1022789,
         "imdb_id": "tt22022452",
         "titulo": "Divertida Mente 2",
@@ -175,26 +196,27 @@ AMOSTRA_FILMES_DEMO = [
         "popularidade": 340.0,
         "imdb_rating": 7.6,
         "metascore": 73,
-        "premios_texto": "Won Annie Award. 18 wins & 32 nominations.",
+        "premios_texto": "Nominated for 1 Oscar. 18 wins & 32 nominations.",
         "paises": ["US"],
         "generos": ["Animação", "Família", "Comédia", "Aventura"],
         "streamings": [
-            {"provider_id": 337, "nome": "Disney+", "modalidade": "ASSINATURA", "logo": "/7rwgEsUBqgqPq27j320xN9XbM68.jpg"}
+            {"provider_id": 337, "nome": "Disney+", "modalidade": "ASSINATURA", "logo": "/7rwgEsUBqgqPq27j320xN9XbM68.jpg"},
         ],
         "elenco": [
             {"person_id": 48316, "nome": "Amy Poehler", "char": "Alegria (voz)", "ordem": 1},
-            {"person_id": 1395995, "nome": "Maya Hawke", "char": "Ansiedade (voz)", "ordem": 2}
+            {"person_id": 1395995, "nome": "Maya Hawke", "char": "Ansiedade (voz)", "ordem": 2},
         ],
         "equipe": [
             {"person_id": 1450367, "nome": "Kelsey Mann", "funcao": "DIRETOR"},
             {"person_id": 12890, "nome": "Meg LeFauve", "funcao": "ROTEIRISTA"},
-            {"person_id": 1307, "nome": "Andrea Datzman", "funcao": "COMPOSITOR"}
+            {"person_id": 1307, "nome": "Andrea Datzman", "funcao": "COMPOSITOR"},
         ],
         "candidaturas": [
-            {"categoria": "Melhor Animação", "status": "INDICADO"}
-        ]
+            {"categoria": "Melhor Animação", "status": "INDICADO"},
+        ],
     },
     {
+        "ano_edicao": 2025,
         "tmdb_id": 402431,
         "imdb_id": "tt4520988",
         "titulo": "Wicked",
@@ -206,29 +228,30 @@ AMOSTRA_FILMES_DEMO = [
         "popularidade": 230.0,
         "imdb_rating": 8.0,
         "metascore": 73,
-        "premios_texto": "32 wins & 80 nominations.",
+        "premios_texto": "Won 2 Oscars. Another 32 wins & 80 nominations.",
         "paises": ["US"],
         "generos": ["Fantasia", "Música", "Romance"],
         "streamings": [
-            {"provider_id": 2, "nome": "Apple TV", "modalidade": "ALUGUEL", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"}
+            {"provider_id": 2, "nome": "Apple TV", "modalidade": "ALUGUEL", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"},
         ],
         "elenco": [
             {"person_id": 125660, "nome": "Cynthia Erivo", "char": "Elphaba", "ordem": 1},
             {"person_id": 77855, "nome": "Ariana Grande", "char": "Glinda", "ordem": 2},
-            {"person_id": 1136406, "nome": "Jonathan Bailey", "char": "Fiyero", "ordem": 3}
+            {"person_id": 1136406, "nome": "Jonathan Bailey", "char": "Fiyero", "ordem": 3},
         ],
         "equipe": [
             {"person_id": 5583, "nome": "Jon M. Chu", "funcao": "DIRETOR"},
-            {"person_id": 11756, "nome": "Stephen Schwartz", "funcao": "COMPOSITOR"}
+            {"person_id": 11756, "nome": "Stephen Schwartz", "funcao": "COMPOSITOR"},
         ],
         "candidaturas": [
             {"categoria": "Melhor Atriz", "status": "INDICADO", "person_id": 125660},
             {"categoria": "Melhor Atriz Coadjuvante", "status": "INDICADO", "person_id": 77855},
-            {"categoria": "Melhor Canção Original", "status": "VENCEDOR"},
-            {"categoria": "Melhor Figurino", "status": "INDICADO"}
-        ]
+            {"categoria": "Melhor Figurino", "status": "VENCEDOR"},
+            {"categoria": "Melhor Design de Produção", "status": "VENCEDOR"},
+        ],
     },
     {
+        "ano_edicao": 2025,
         "tmdb_id": 558449,
         "imdb_id": "tt9603212",
         "titulo": "Gladiador II",
@@ -240,29 +263,29 @@ AMOSTRA_FILMES_DEMO = [
         "popularidade": 290.0,
         "imdb_rating": 7.0,
         "metascore": 64,
-        "premios_texto": "15 wins & 45 nominations.",
+        "premios_texto": "Nominated for 1 Oscar. 15 wins & 45 nominations.",
         "paises": ["GB", "US"],
         "generos": ["Ação", "Aventura", "Drama"],
         "streamings": [
-            {"provider_id": 119, "nome": "Prime Video", "modalidade": "ASSINATURA", "logo": "/emthp39XA2zahYni5Yj810ehkn7.jpg"}
+            {"provider_id": 119, "nome": "Prime Video", "modalidade": "ASSINATURA", "logo": "/emthp39XA2zahYni5Yj810ehkn7.jpg"},
         ],
         "elenco": [
             {"person_id": 2182570, "nome": "Paul Mescal", "char": "Lucius", "ordem": 1},
             {"person_id": 17697, "nome": "Pedro Pascal", "char": "Marcus Acacius", "ordem": 2},
-            {"person_id": 5292, "nome": "Denzel Washington", "char": "Macrinus", "ordem": 3}
+            {"person_id": 5292, "nome": "Denzel Washington", "char": "Macrinus", "ordem": 3},
         ],
         "equipe": [
             {"person_id": 578, "nome": "Ridley Scott", "funcao": "DIRETOR"},
             {"person_id": 1284, "nome": "David Scarpa", "funcao": "ROTEIRISTA"},
-            {"person_id": 10444, "nome": "Harry Gregson-Williams", "funcao": "COMPOSITOR"}
+            {"person_id": 5553, "nome": "Harry Gregson-Williams", "funcao": "COMPOSITOR"},
         ],
         "candidaturas": [
-            {"categoria": "Melhor Ator Coadjuvante", "status": "INDICADO", "person_id": 5292},
-            {"categoria": "Melhores Efeitos Visuais", "status": "INDICADO"},
-            {"categoria": "Melhor Som", "status": "INDICADO"}
-        ]
+            {"categoria": "Melhor Figurino", "status": "INDICADO"},
+            {"categoria": "Melhor Ator Coadjuvante", "status": "COTADO", "person_id": 5292},
+        ],
     },
     {
+        "ano_edicao": 2025,
         "tmdb_id": 933260,
         "imdb_id": "tt17526714",
         "titulo": "A Substância",
@@ -274,28 +297,31 @@ AMOSTRA_FILMES_DEMO = [
         "popularidade": 245.0,
         "imdb_rating": 7.5,
         "metascore": 78,
-        "premios_texto": "Won Best Screenplay Cannes. 42 wins & 68 nominations.",
+        "premios_texto": "Won 1 Oscar. Another 42 wins & 68 nominations.",
         "paises": ["GB", "US", "FR"],
         "generos": ["Terror", "Drama", "Ficção científica"],
         "streamings": [
-            {"provider_id": 11, "nome": "MUBI", "modalidade": "ASSINATURA", "logo": "/bVR4ZES6V4E870UUCoxkZ8ZpDk.jpg"}
+            {"provider_id": 11, "nome": "MUBI", "modalidade": "ASSINATURA", "logo": "/bVR4ZES6V4E870UUCoxkZ8ZpDk.jpg"},
         ],
         "elenco": [
             {"person_id": 3416, "nome": "Demi Moore", "char": "Elisabeth Sparkle", "ordem": 1},
             {"person_id": 1248001, "nome": "Margaret Qualley", "char": "Sue", "ordem": 2},
-            {"person_id": 1532, "nome": "Dennis Quaid", "char": "Harvey", "ordem": 3}
+            {"person_id": 1532, "nome": "Dennis Quaid", "char": "Harvey", "ordem": 3},
         ],
         "equipe": [
             {"person_id": 1827453, "nome": "Coralie Fargeat", "funcao": "DIRETOR"},
-            {"person_id": 1827453, "nome": "Coralie Fargeat", "funcao": "ROTEIRISTA"}
+            {"person_id": 1827453, "nome": "Coralie Fargeat", "funcao": "ROTEIRISTA"},
         ],
         "candidaturas": [
+            {"categoria": "Melhor Filme", "status": "INDICADO"},
+            {"categoria": "Melhor Direção", "status": "INDICADO", "person_id": 1827453},
             {"categoria": "Melhor Atriz", "status": "INDICADO", "person_id": 3416},
             {"categoria": "Melhor Roteiro Original", "status": "INDICADO", "person_id": 1827453},
-            {"categoria": "Melhor Maquiagem e Penteados", "status": "VENCEDOR"}
-        ]
+            {"categoria": "Melhor Maquiagem e Penteados", "status": "VENCEDOR"},
+        ],
     },
     {
+        "ano_edicao": 2025,
         "tmdb_id": 1034541,
         "imdb_id": "tt21379082",
         "titulo": "Sing Sing",
@@ -307,26 +333,27 @@ AMOSTRA_FILMES_DEMO = [
         "popularidade": 120.0,
         "imdb_rating": 7.8,
         "metascore": 84,
-        "premios_texto": "38 wins & 70 nominations.",
+        "premios_texto": "Nominated for 3 Oscars. 38 wins & 70 nominations.",
         "paises": ["US"],
         "generos": ["Drama"],
         "streamings": [
-            {"provider_id": 2, "nome": "Apple TV", "modalidade": "ALUGUEL", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"}
+            {"provider_id": 2, "nome": "Apple TV", "modalidade": "ALUGUEL", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"},
         ],
         "elenco": [
             {"person_id": 107567, "nome": "Colman Domingo", "char": "John 'Divine G' Whitfield", "ordem": 1},
-            {"person_id": 2981775, "nome": "Clarence Maclin", "char": "Ele mesmo", "ordem": 2}
+            {"person_id": 2981775, "nome": "Clarence Maclin", "char": "Ele mesmo", "ordem": 2},
         ],
         "equipe": [
-            {"person_id": 147814, "nome": "Greg Kwedar", "funcao": "DIRETOR"},
-            {"person_id": 147814, "nome": "Greg Kwedar", "funcao": "ROTEIRISTA"}
+            {"person_id": 1622059, "nome": "Greg Kwedar", "funcao": "DIRETOR"},
+            {"person_id": 1622059, "nome": "Greg Kwedar", "funcao": "ROTEIRISTA"},
         ],
         "candidaturas": [
             {"categoria": "Melhor Ator", "status": "INDICADO", "person_id": 107567},
-            {"categoria": "Melhor Roteiro Adaptado", "status": "INDICADO", "person_id": 147814}
-        ]
+            {"categoria": "Melhor Roteiro Adaptado", "status": "INDICADO", "person_id": 1622059},
+        ],
     },
     {
+        "ano_edicao": 2025,
         "tmdb_id": 786892,
         "imdb_id": "tt12037194",
         "titulo": "Furiosa: Uma Saga Mad Max",
@@ -343,25 +370,29 @@ AMOSTRA_FILMES_DEMO = [
         "generos": ["Ação", "Aventura", "Ficção científica"],
         "streamings": [
             {"provider_id": 1899, "nome": "Max", "modalidade": "ASSINATURA", "logo": "/fksCUZ9QDWZMUwL2Lg3voCKfl8.jpg"},
-            {"provider_id": 2, "nome": "Apple TV", "modalidade": "ALUGUEL", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"}
+            {"provider_id": 2, "nome": "Apple TV", "modalidade": "ALUGUEL", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"},
         ],
         "elenco": [
             {"person_id": 1393273, "nome": "Anya Taylor-Joy", "char": "Furiosa", "ordem": 1},
             {"person_id": 74568, "nome": "Chris Hemsworth", "char": "Dementus", "ordem": 2},
-            {"person_id": 84433, "nome": "Tom Burke", "char": "Praetorian Jack", "ordem": 3}
+            {"person_id": 84433, "nome": "Tom Burke", "char": "Praetorian Jack", "ordem": 3},
         ],
         "equipe": [
             {"person_id": 20629, "nome": "George Miller", "funcao": "DIRETOR"},
             {"person_id": 20629, "nome": "George Miller", "funcao": "ROTEIRISTA"},
-            {"person_id": 11846, "nome": "Tom Holkenborg", "funcao": "COMPOSITOR"}
+            {"person_id": 11846, "nome": "Tom Holkenborg", "funcao": "COMPOSITOR"},
         ],
         "candidaturas": [
-            {"categoria": "Melhores Efeitos Visuais", "status": "INDICADO"},
-            {"categoria": "Melhor Figurino", "status": "INDICADO"},
-            {"categoria": "Melhor Som", "status": "INDICADO"}
-        ]
+            {"categoria": "Melhores Efeitos Visuais", "status": "COTADO"},
+            {"categoria": "Melhor Figurino", "status": "COTADO"},
+            {"categoria": "Melhor Som", "status": "COTADO"},
+        ],
     },
+    # ========================================================================
+    # EDICAO 2024 (Janela: 2023-01-01 a 2023-12-31 | Cerimonia: 2024-03-10)
+    # ========================================================================
     {
+        "ano_edicao": 2024,
         "tmdb_id": 872585,
         "imdb_id": "tt15398776",
         "titulo": "Oppenheimer",
@@ -371,33 +402,35 @@ AMOSTRA_FILMES_DEMO = [
         "release_date": "2023-07-21",
         "duracao_min": 180,
         "popularidade": 310.0,
-        "imdb_rating": 8.9,
+        "imdb_rating": 8.3,
         "metascore": 89,
         "premios_texto": "Won 7 Oscars. Another 340 wins & 410 nominations.",
         "paises": ["US", "GB"],
         "generos": ["Biografia", "Drama", "História"],
         "streamings": [
             {"provider_id": 119, "nome": "Prime Video", "modalidade": "ASSINATURA", "logo": "/emthp39XA2zahYni5Yj810ehkn7.jpg"},
-            {"provider_id": 2, "nome": "Apple TV", "modalidade": "ALUGUEL", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"}
+            {"provider_id": 2, "nome": "Apple TV", "modalidade": "ALUGUEL", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"},
         ],
         "elenco": [
             {"person_id": 2037, "nome": "Cillian Murphy", "char": "J. Robert Oppenheimer", "ordem": 1},
             {"person_id": 1245, "nome": "Robert Downey Jr.", "char": "Lewis Strauss", "ordem": 2},
-            {"person_id": 5081, "nome": "Emily Blunt", "char": "Katherine Oppenheimer", "ordem": 3}
+            {"person_id": 5081, "nome": "Emily Blunt", "char": "Katherine Oppenheimer", "ordem": 3},
         ],
         "equipe": [
             {"person_id": 525, "nome": "Christopher Nolan", "funcao": "DIRETOR"},
             {"person_id": 525, "nome": "Christopher Nolan", "funcao": "ROTEIRISTA"},
-            {"person_id": 10444, "nome": "Ludwig Göransson", "funcao": "COMPOSITOR"}
+            {"person_id": 1338092, "nome": "Ludwig Göransson", "funcao": "COMPOSITOR"},
         ],
         "candidaturas": [
             {"categoria": "Melhor Filme", "status": "VENCEDOR"},
             {"categoria": "Melhor Direção", "status": "VENCEDOR", "person_id": 525},
             {"categoria": "Melhor Ator", "status": "VENCEDOR", "person_id": 2037},
-            {"categoria": "Melhor Ator Coadjuvante", "status": "VENCEDOR", "person_id": 1245}
-        ]
+            {"categoria": "Melhor Ator Coadjuvante", "status": "VENCEDOR", "person_id": 1245},
+            {"categoria": "Melhor Trilha Sonora Original", "status": "VENCEDOR", "person_id": 1338092},
+        ],
     },
     {
+        "ano_edicao": 2024,
         "tmdb_id": 792307,
         "imdb_id": "tt14230458",
         "titulo": "Pobres Criaturas",
@@ -413,25 +446,27 @@ AMOSTRA_FILMES_DEMO = [
         "paises": ["US", "GB", "IE"],
         "generos": ["Comédia", "Fantasia", "Ficção científica", "Romance"],
         "streamings": [
-            {"provider_id": 337, "nome": "Disney+", "modalidade": "ASSINATURA", "logo": "/7rwgEsUBqgqPq27j320xN9XbM68.jpg"}
+            {"provider_id": 337, "nome": "Disney+", "modalidade": "ASSINATURA", "logo": "/7rwgEsUBqgqPq27j320xN9XbM68.jpg"},
         ],
         "elenco": [
             {"person_id": 54693, "nome": "Emma Stone", "char": "Bella Baxter", "ordem": 1},
             {"person_id": 103, "nome": "Mark Ruffalo", "char": "Duncan Wedderburn", "ordem": 2},
-            {"person_id": 5293, "nome": "Willem Dafoe", "char": "Dr. Godwin Baxter", "ordem": 3}
+            {"person_id": 5293, "nome": "Willem Dafoe", "char": "Dr. Godwin Baxter", "ordem": 3},
         ],
         "equipe": [
-            {"person_id": 137427, "nome": "Yorgos Lanthimos", "funcao": "DIRETOR"},
-            {"person_id": 12890, "nome": "Tony McNamara", "funcao": "ROTEIRISTA"}
+            {"person_id": 122423, "nome": "Yorgos Lanthimos", "funcao": "DIRETOR"},
+            {"person_id": 215620, "nome": "Tony McNamara", "funcao": "ROTEIRISTA"},
         ],
         "candidaturas": [
             {"categoria": "Melhor Filme", "status": "INDICADO"},
+            {"categoria": "Melhor Direção", "status": "INDICADO", "person_id": 122423},
             {"categoria": "Melhor Atriz", "status": "VENCEDOR", "person_id": 54693},
             {"categoria": "Melhor Figurino", "status": "VENCEDOR"},
-            {"categoria": "Melhor Design de Produção", "status": "VENCEDOR"}
-        ]
+            {"categoria": "Melhor Design de Produção", "status": "VENCEDOR"},
+        ],
     },
     {
+        "ano_edicao": 2024,
         "tmdb_id": 915935,
         "imdb_id": "tt17009710",
         "titulo": "Anatomia de uma Queda",
@@ -447,48 +482,195 @@ AMOSTRA_FILMES_DEMO = [
         "paises": ["FR"],
         "generos": ["Crime", "Drama", "Mistério", "Thriller"],
         "streamings": [
-            {"provider_id": 119, "nome": "Prime Video", "modalidade": "ASSINATURA", "logo": "/emthp39XA2zahYni5Yj810ehkn7.jpg"}
+            {"provider_id": 119, "nome": "Prime Video", "modalidade": "ASSINATURA", "logo": "/emthp39XA2zahYni5Yj810ehkn7.jpg"},
         ],
         "elenco": [
             {"person_id": 117240, "nome": "Sandra Hüller", "char": "Sandra Voyter", "ordem": 1},
-            {"person_id": 2182570, "nome": "Swann Arlaud", "char": "Vincent Renzi", "ordem": 2}
+            {"person_id": 117488, "nome": "Swann Arlaud", "char": "Vincent Renzi", "ordem": 2},
         ],
         "equipe": [
-            {"person_id": 147814, "nome": "Justine Triet", "funcao": "DIRETOR"},
-            {"person_id": 147814, "nome": "Justine Triet", "funcao": "ROTEIRISTA"}
+            {"person_id": 1192603, "nome": "Justine Triet", "funcao": "DIRETOR"},
+            {"person_id": 1192603, "nome": "Justine Triet", "funcao": "ROTEIRISTA"},
         ],
         "candidaturas": [
             {"categoria": "Melhor Filme", "status": "INDICADO"},
-            {"categoria": "Melhor Direção", "status": "INDICADO", "person_id": 147814},
+            {"categoria": "Melhor Direção", "status": "INDICADO", "person_id": 1192603},
             {"categoria": "Melhor Atriz", "status": "INDICADO", "person_id": 117240},
-            {"categoria": "Melhor Roteiro Original", "status": "VENCEDOR", "person_id": 147814}
-        ]
-    }
+            {"categoria": "Melhor Roteiro Original", "status": "VENCEDOR", "person_id": 1192603},
+        ],
+    },
+    # ========================================================================
+    # EDICAO 2027 (Janela: 2026-01-01 a 2026-12-31 | Cerimonia: 2027-03-14)
+    # Temporada vigente em dez/2026: combina LANCADOS e estreias FUTURAS (RN1/RN6)
+    # ========================================================================
+    {
+        "ano_edicao": 2027,
+        "tmdb_id": 1368337,
+        "imdb_id": "tt33764258",
+        "titulo": "A Odisseia",
+        "titulo_original": "The Odyssey",
+        "sinopse": "Adaptação épica do poema de Homero que acompanha a longa jornada de retorno de Odisseu para Ítaca após a Guerra de Troia.",
+        "poster_path": None,
+        "release_date": "2026-07-17",
+        "duracao_min": 172,
+        "popularidade": 320.0,
+        "imdb_rating": 8.2,
+        "metascore": 84,
+        "premios_texto": "12 wins & 28 nominations.",
+        "paises": ["US", "GB"],
+        "generos": ["Drama", "História", "Aventura"],
+        "streamings": [
+            {"provider_id": 2, "nome": "Apple TV", "modalidade": "COMPRA", "logo": "/peURlLlr8jggOwK53fJ5wdQl05y.jpg"},
+        ],
+        "elenco": [
+            {"person_id": 1892, "nome": "Matt Damon", "char": "Odisseu", "ordem": 1},
+            {"person_id": 505710, "nome": "Zendaya", "char": "Atena", "ordem": 2},
+            {"person_id": 1813, "nome": "Anne Hathaway", "char": "Penélope", "ordem": 3},
+        ],
+        "equipe": [
+            {"person_id": 525, "nome": "Christopher Nolan", "funcao": "DIRETOR"},
+            {"person_id": 525, "nome": "Christopher Nolan", "funcao": "ROTEIRISTA"},
+            {"person_id": 1338092, "nome": "Ludwig Göransson", "funcao": "COMPOSITOR"},
+        ],
+        "candidaturas": [
+            {"categoria": "Melhor Filme", "status": "COTADO"},
+            {"categoria": "Melhor Direção", "status": "COTADO", "person_id": 525},
+            {"categoria": "Melhor Ator", "status": "COTADO", "person_id": 1892},
+            {"categoria": "Melhor Trilha Sonora Original", "status": "COTADO", "person_id": 1338092},
+        ],
+    },
+    {
+        "ano_edicao": 2027,
+        "tmdb_id": 1159831,
+        "imdb_id": "tt30851137",
+        "titulo": "A Noiva!",
+        "titulo_original": "The Bride!",
+        "sinopse": "Na Chicago da década de 1930, Frankenstein busca a ajuda da Dra. Euphronius para criar uma companheira, desencadeando um romance explosivo.",
+        "poster_path": None,
+        "release_date": "2026-03-06",
+        "duracao_min": 128,
+        "popularidade": 185.0,
+        "imdb_rating": 7.5,
+        "metascore": 76,
+        "premios_texto": "6 wins & 19 nominations.",
+        "paises": ["US"],
+        "generos": ["Drama", "Terror", "Romance"],
+        "streamings": [
+            {"provider_id": 1899, "nome": "Max", "modalidade": "ASSINATURA", "logo": "/fksCUZ9QDWZMUwL2Lg3voCKfl8.jpg"},
+        ],
+        "elenco": [
+            {"person_id": 1498158, "nome": "Jessie Buckley", "char": "A Noiva", "ordem": 1},
+            {"person_id": 3894, "nome": "Christian Bale", "char": "Monstro de Frankenstein", "ordem": 2},
+        ],
+        "equipe": [
+            {"person_id": 1579, "nome": "Maggie Gyllenhaal", "funcao": "DIRETOR"},
+            {"person_id": 1579, "nome": "Maggie Gyllenhaal", "funcao": "ROTEIRISTA"},
+        ],
+        "candidaturas": [
+            {"categoria": "Melhor Atriz", "status": "COTADO", "person_id": 1498158},
+            {"categoria": "Melhor Maquiagem e Penteados", "status": "COTADO"},
+        ],
+    },
+    {
+        "ano_edicao": 2027,
+        "tmdb_id": 1234731,
+        "imdb_id": "tt29805162",
+        "titulo": "Duna: Parte Três",
+        "titulo_original": "Dune: Part Three",
+        "sinopse": "Doze anos após ascender ao trono imperial, Paul Atreides enfrenta as consequências políticas e espirituais de sua guerra santa em Arrakis.",
+        "poster_path": None,
+        "release_date": "2026-12-18",
+        "duracao_min": None,
+        "popularidade": 340.0,
+        "imdb_rating": None,
+        "metascore": None,
+        "premios_texto": None,
+        "paises": ["US", "CA"],
+        "generos": ["Drama", "Ficção científica"],
+        "streamings": [],
+        "elenco": [
+            {"person_id": 1190668, "nome": "Timothée Chalamet", "char": "Paul Atreides", "ordem": 1},
+            {"person_id": 505710, "nome": "Zendaya", "char": "Chani", "ordem": 2},
+            {"person_id": 1373737, "nome": "Florence Pugh", "char": "Princesa Irulan", "ordem": 3},
+        ],
+        "equipe": [
+            {"person_id": 137427, "nome": "Denis Villeneuve", "funcao": "DIRETOR"},
+            {"person_id": 137427, "nome": "Denis Villeneuve", "funcao": "ROTEIRISTA"},
+            {"person_id": 947, "nome": "Hans Zimmer", "funcao": "COMPOSITOR"},
+        ],
+        "candidaturas": [
+            {"categoria": "Melhor Filme", "status": "COTADO"},
+            {"categoria": "Melhor Direção", "status": "COTADO", "person_id": 137427},
+        ],
+    },
+    {
+        "ano_edicao": 2027,
+        "tmdb_id": 1422905,
+        "imdb_id": "tt35521922",
+        "titulo": "Werwulf",
+        "titulo_original": "Werwulf",
+        "sinopse": "Na Inglaterra rural do século XIII, um vilarejo isolado é assombrado por uma criatura misteriosa enquanto superstições e paranoia tomam conta da comunidade.",
+        "poster_path": None,
+        "release_date": "2026-12-25",
+        "duracao_min": None,
+        "popularidade": 150.0,
+        "imdb_rating": None,
+        "metascore": None,
+        "premios_texto": None,
+        "paises": ["US", "GB"],
+        "generos": ["Drama", "História", "Terror"],
+        "streamings": [],
+        "elenco": [
+            {"person_id": 5293, "nome": "Willem Dafoe", "char": "Aldeão", "ordem": 1},
+        ],
+        "equipe": [
+            {"person_id": 138781, "nome": "Robert Eggers", "funcao": "DIRETOR"},
+            {"person_id": 138781, "nome": "Robert Eggers", "funcao": "ROTEIRISTA"},
+        ],
+        "candidaturas": [
+            {"categoria": "Melhor Direção", "status": "COTADO", "person_id": 138781},
+            {"categoria": "Melhor Figurino", "status": "COTADO"},
+        ],
+    },
 ]
 
-def executar_carga_demo(ano_edicao: int = 2026):
-    print(f"Iniciando carga de dados em modo DEMO/AMOSTRA REAL (Edicao {ano_edicao})...")
-    with get_db_cursor(commit=True) as cur:
+
+def executar_carga_demo(ano_edicao: Optional[int] = None) -> int:
+    """
+    Popula amostra offline coerente com todas as RNs (uma transacao por filme).
+    Se ano_edicao for informado, carrega apenas os filmes daquela edicao; caso contrario,
+    carrega todas as edicoes presentes na amostra (2024, 2025 e 2027).
+    """
+    filmes_alvo = [f for f in AMOSTRA_FILMES_DEMO if ano_edicao is None or f["ano_edicao"] == ano_edicao]
+    if not filmes_alvo:
+        print(f"Nenhum filme de demonstração encontrado para a edição {ano_edicao}. Edições na amostra: 2024, 2025, 2027.")
+        return 0
+
+    alvo_desc = f"Edição {ano_edicao}" if ano_edicao else "Edições 2024, 2025 e 2027"
+    print(f"Iniciando carga em modo DEMO ({alvo_desc} — {len(filmes_alvo)} filmes)...")
+
+    with get_db_cursor(commit=False) as cur:
         cur.execute("SELECT id_genero, nome, peso_academia FROM genero;")
-        generos_rows = cur.fetchall()
-        generos_dict = {row["nome"]: (row["id_genero"], float(row["peso_academia"])) for row in generos_rows}
+        generos_dict = {row["nome"]: (int(row["id_genero"]), float(row["peso_academia"])) for row in cur.fetchall()}
 
-        cur.execute("SELECT id_categoria, nome, escopo FROM categoria;")
-        cat_rows = cur.fetchall()
-        cat_dict = {row["nome"]: row["id_categoria"] for row in cat_rows}
+        cur.execute("SELECT id_categoria, nome FROM categoria;")
+        cat_dict = {row["nome"]: int(row["id_categoria"]) for row in cur.fetchall()}
 
-        filmes_inseridos = 0
-        for f in AMOSTRA_FILMES_DEMO:
-            pesos_g = [generos_dict[g][1] for g in f["generos"] if g in generos_dict]
-            score = calcular_oscar_buzz_score(
-                popularity=f["popularidade"],
-                generos_pesos=pesos_g,
-                imdb_rating=f["imdb_rating"],
-                metascore=f["metascore"],
-                awards_text=f["premios_texto"]
-            )
+    filmes_inseridos = 0
+    for f in filmes_alvo:
+        pesos_g = [generos_dict[g][1] for g in f["generos"] if g in generos_dict]
+        score = calcular_oscar_buzz_score(
+            popularity=f["popularidade"],
+            generos_pesos=pesos_g,
+            imdb_rating=f["imdb_rating"],
+            metascore=f["metascore"],
+            awards_text=f["premios_texto"],
+        )
 
-            cur.execute("""
+        # Unidade transacional por filme (Secao 4.3.3)
+        with get_db_cursor(commit=True) as cur:
+            cur.execute(
+                """
                 INSERT INTO filme (
                     tmdb_id, imdb_id, titulo, titulo_original, sinopse, poster_path,
                     release_date, duracao_min, popularidade, imdb_rating, metascore,
@@ -508,72 +690,100 @@ def executar_carga_demo(ano_edicao: int = 2026):
                     premios_texto = EXCLUDED.premios_texto,
                     oscar_buzz_score = EXCLUDED.oscar_buzz_score,
                     ano_edicao = EXCLUDED.ano_edicao;
-            """, (
-                f["tmdb_id"], f["imdb_id"], f["titulo"], f["titulo_original"],
-                f["sinopse"], f["poster_path"], f["release_date"], f["duracao_min"],
-                f["popularidade"], f["imdb_rating"], f["metascore"], f["premios_texto"],
-                score, ano_edicao
-            ))
+                """,
+                (
+                    f["tmdb_id"],
+                    f["imdb_id"],
+                    f["titulo"],
+                    f["titulo_original"],
+                    f["sinopse"],
+                    f["poster_path"],
+                    f["release_date"],
+                    f["duracao_min"],
+                    f["popularidade"],
+                    f["imdb_rating"],
+                    f["metascore"],
+                    f["premios_texto"],
+                    score,
+                    f["ano_edicao"],
+                ),
+            )
 
             cur.execute("DELETE FROM filme_pais_origem WHERE tmdb_id = %s;", (f["tmdb_id"],))
             for p in f["paises"]:
-                cur.execute("""
-                    INSERT INTO filme_pais_origem (tmdb_id, codigo_pais)
-                    VALUES (%s, %s) ON CONFLICT DO NOTHING;
-                """, (f["tmdb_id"], p))
+                cur.execute(
+                    "INSERT INTO filme_pais_origem (tmdb_id, codigo_pais) VALUES (%s, %s) ON CONFLICT DO NOTHING;",
+                    (f["tmdb_id"], p),
+                )
 
             cur.execute("DELETE FROM filme_genero WHERE tmdb_id = %s;", (f["tmdb_id"],))
             for g_nome in f["generos"]:
                 if g_nome in generos_dict:
-                    cur.execute("""
-                        INSERT INTO filme_genero (tmdb_id, id_genero)
-                        VALUES (%s, %s) ON CONFLICT DO NOTHING;
-                    """, (f["tmdb_id"], generos_dict[g_nome][0]))
+                    cur.execute(
+                        "INSERT INTO filme_genero (tmdb_id, id_genero) VALUES (%s, %s) ON CONFLICT DO NOTHING;",
+                        (f["tmdb_id"], generos_dict[g_nome][0]),
+                    )
 
             cur.execute("DELETE FROM disponibilidade WHERE tmdb_id = %s;", (f["tmdb_id"],))
             for st in f["streamings"]:
-                cur.execute("""
+                cur.execute(
+                    """
                     INSERT INTO plataforma (provider_id, nome, logo_path)
                     VALUES (%s, %s, %s)
                     ON CONFLICT (provider_id) DO UPDATE SET
                         nome = EXCLUDED.nome,
                         logo_path = EXCLUDED.logo_path;
-                """, (st["provider_id"], st["nome"], st["logo"]))
-
-                cur.execute("""
+                    """,
+                    (st["provider_id"], st["nome"], st["logo"]),
+                )
+                cur.execute(
+                    """
                     INSERT INTO disponibilidade (tmdb_id, provider_id, modalidade, data_coleta)
                     VALUES (%s, %s, %s, CURRENT_DATE)
                     ON CONFLICT (tmdb_id, provider_id, modalidade) DO NOTHING;
-                """, (f["tmdb_id"], st["provider_id"], st["modalidade"]))
+                    """,
+                    (f["tmdb_id"], st["provider_id"], st["modalidade"]),
+                )
 
             for at in f["elenco"]:
-                cur.execute("""
+                cur.execute(
+                    """
                     INSERT INTO profissional (tmdb_person_id, nome, profile_path, known_for_department)
                     VALUES (%s, %s, NULL, 'Acting')
                     ON CONFLICT (tmdb_person_id) DO UPDATE SET nome = EXCLUDED.nome;
-                """, (at["person_id"], at["nome"]))
-
-                cur.execute("""
+                    """,
+                    (at["person_id"], at["nome"]),
+                )
+                cur.execute(
+                    """
                     INSERT INTO credito (tmdb_id, tmdb_person_id, funcao, character_name, ordem_elenco)
                     VALUES (%s, %s, 'ELENCO', %s, %s)
                     ON CONFLICT (tmdb_id, tmdb_person_id, funcao) DO UPDATE SET
                         character_name = EXCLUDED.character_name,
                         ordem_elenco = EXCLUDED.ordem_elenco;
-                """, (f["tmdb_id"], at["person_id"], at["char"], at["ordem"]))
+                    """,
+                    (f["tmdb_id"], at["person_id"], at["char"], at["ordem"]),
+                )
 
             for eq in f["equipe"]:
-                cur.execute("""
+                cur.execute(
+                    """
                     INSERT INTO profissional (tmdb_person_id, nome, profile_path, known_for_department)
                     VALUES (%s, %s, NULL, %s)
                     ON CONFLICT (tmdb_person_id) DO UPDATE SET nome = EXCLUDED.nome;
-                """, (eq["person_id"], eq["nome"], eq["funcao"]))
-
-                cur.execute("""
+                    """,
+                    (eq["person_id"], eq["nome"], eq["funcao"]),
+                )
+                cur.execute(
+                    """
                     INSERT INTO credito (tmdb_id, tmdb_person_id, funcao, character_name, ordem_elenco)
                     VALUES (%s, %s, %s, NULL, NULL)
                     ON CONFLICT (tmdb_id, tmdb_person_id, funcao) DO NOTHING;
-                """, (f["tmdb_id"], eq["person_id"], eq["funcao"]))
+                    """,
+                    (f["tmdb_id"], eq["person_id"], eq["funcao"]),
+                )
 
+            # Remove candidaturas anteriores do filme antes de reinserir (evita conflito de transicao RN6 em reexecucao demo)
             cur.execute("DELETE FROM candidatura WHERE tmdb_id = %s;", (f["tmdb_id"],))
             seq_por_cat = {}
             for cand in f["candidaturas"]:
@@ -581,27 +791,151 @@ def executar_carga_demo(ano_edicao: int = 2026):
                 if cat_nome in cat_dict:
                     cat_id = cat_dict[cat_nome]
                     seq_por_cat[cat_id] = seq_por_cat.get(cat_id, 0) + 1
-                    cur.execute("""
+                    cur.execute(
+                        """
                         INSERT INTO candidatura (tmdb_id, id_categoria, seq_candidatura, tmdb_person_id, status)
-                        VALUES (%s, %s, %s, %s, %s)
-                        ON CONFLICT (tmdb_id, id_categoria, seq_candidatura) DO UPDATE SET
-                            status = EXCLUDED.status;
-                    """, (f["tmdb_id"], cat_id, seq_por_cat[cat_id], cand.get("person_id"), cand["status"]))
+                        VALUES (%s, %s, %s, %s, %s);
+                        """,
+                        (f["tmdb_id"], cat_id, seq_por_cat[cat_id], cand.get("person_id"), cand["status"]),
+                    )
 
-            filmes_inseridos += 1
-            print(f"  -> [{score:.2f} Buzz] Filme '{f['titulo']}' sincronizado com sucesso!")
+        filmes_inseridos += 1
+        print(f"  -> [Edição {f['ano_edicao']} | {score:5.2f} Buzz] '{f['titulo']}' sincronizado.")
 
-    print(f"\nSucesso: {filmes_inseridos} filmes e relacionamentos populados no banco de dados!")
+    print(f"\nSucesso: {filmes_inseridos} filmes populados no banco em conformidade com RN1-RN15!")
+    return filmes_inseridos
 
-def main():
-    parser = argparse.ArgumentParser(description="Script de Carga de Dados do Oscar Tracker")
-    parser.add_argument("--demo", action="store_true", help="Executa carga com amostra real oficial para testes rapidos")
-    parser.add_argument("--ano", type=int, default=2026, help="Ano da edicao do Oscar (padrao: 2026)")
+
+def executar_carga_live(
+    ano_edicao: int,
+    etapa: str = "todas",
+    popularidade_minima: float = 5.0,
+    limite: Optional[int] = None,
+    ignorar_checkpoint: bool = False,
+) -> None:
+    """
+    Executa a ingestao real a partir das fontes publicas (TMDB e OMDb) com advisory lock:
+      A3 (plataformas) -> A5 (filmes e creditos) -> A6 (notas OMDb) -> A7 (streaming BR).
+    """
+    precisa_tmdb = etapa in ("todas", "plataformas", "tmdb", "streaming")
+    precisa_omdb = etapa in ("todas", "omdb")
+
+    if precisa_tmdb and not settings.TMDB_API_KEY:
+        raise RuntimeError(
+            "TMDB_API_KEY não configurada no .env. "
+            "Informe sua chave da TMDB para carga --live ou utilize --demo para amostra offline."
+        )
+
+    if etapa == "omdb" and not settings.OMDB_API_KEY:
+        raise RuntimeError("OMDB_API_KEY não configurada no .env para executar a etapa A6 (omdb).")
+
+    print(f"Iniciando carga LIVE para a Edição {ano_edicao} (etapa={etapa})...")
+    with adquirir_trava_carga(get_connection):
+        if etapa in ("todas", "plataformas"):
+            print("\n[A3] Carregando plataformas de streaming do Brasil (TMDB)...")
+            with get_db_cursor(commit=True) as cur:
+                res_a3 = carregar_plataformas_tmdb(cur, settings.TMDB_API_KEY)
+            print(f"  -> Plataformas inseridas: {res_a3['inseridas']} | atualizadas: {res_a3['atualizadas']}")
+
+        if etapa in ("todas", "tmdb"):
+            print(f"\n[A5] Sincronizando filmes, profissionais e créditos (piso popularidade >= {popularidade_minima})...")
+            res_a5 = sincronizar_filmes_temporada(
+                ano_edicao=ano_edicao,
+                api_key=settings.TMDB_API_KEY,
+                popularidade_minima=popularidade_minima,
+                max_filmes=limite,
+                retomar_checkpoint=not ignorar_checkpoint,
+            )
+            print(
+                f"  -> Inseridos: {res_a5['inseridos']} | Atualizados: {res_a5['atualizados']} | "
+                f"Reassociados: {res_a5['reassociados']} | Pendentes (RN8): {res_a5['pendentes']} | "
+                f"Quarentena: {res_a5['quarentena']}"
+            )
+            print(
+                f"  -> Créditos gravados: {res_a5['creditos_gravados']} | "
+                f"Créditos removidos: {res_a5['creditos_removidos']}"
+            )
+            if res_a5["removidos_fonte"]:
+                print(f"  -> Aviso (404 na TMDB, mantidos na base): {res_a5['removidos_fonte']}")
+            if res_a5["interrompido_quarentena"]:
+                print("  -> ALERTA: A5 interrompida pelo disjuntor de >20% de registros em quarentena!")
+
+        if precisa_omdb:
+            if not settings.OMDB_API_KEY:
+                print("\n[A6] Aviso: OMDB_API_KEY ausente no .env — etapa de notas OMDb pulada.")
+            else:
+                print("\n[A6] Atualizando avaliações críticas e prêmios (OMDb)...")
+                res_a6 = atualizar_avaliacoes_criticas(
+                    ano_edicao=ano_edicao,
+                    api_key=settings.OMDB_API_KEY,
+                    max_requisicoes=limite,
+                )
+                print(
+                    f"  -> Atualizados: {res_a6['atualizados']} | Sem imdb_id: {res_a6['ignorados_sem_imdb']} | "
+                    f"Quarentena: {res_a6['quarentena']}"
+                )
+                if res_a6["limite_diario_atingido"]:
+                    print("  -> Aviso: Limite diário do plano gratuito da OMDb atingido; restante fica para a próxima execução.")
+                if res_a6["interrompido_quarentena"]:
+                    print("  -> ALERTA: A6 interrompida pelo disjuntor de >20% de registros em quarentena!")
+
+        if etapa in ("todas", "streaming"):
+            print("\n[A7] Atualizando catálogo de streaming no Brasil (TMDB/JustWatch)...")
+            res_a7 = atualizar_catalogo_streaming(ano_edicao=ano_edicao, api_key=settings.TMDB_API_KEY)
+            print(
+                f"  -> Filmes verificados: {res_a7['filmes']} | Ofertas inseridas: {res_a7['inseridas']} | "
+                f"Mantidas: {res_a7['mantidas']} | Removidas: {res_a7['removidas']} | Erros HTTP: {res_a7['erros']}"
+            )
+
+    print("\nCarga LIVE finalizada com sucesso.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Script Unificado de Carga de Dados do Oscar Tracker (A3, A5, A6, A7)")
+    parser.add_argument("--demo", action="store_true", help="Executa carga offline de amostra coerente com RN1-RN15")
+    parser.add_argument("--ano", type=int, default=None, help="Ano da edição do Oscar (padrão no modo live: 2027; no demo: todas)")
+    parser.add_argument(
+        "--etapa",
+        choices=["todas", "plataformas", "tmdb", "omdb", "streaming"],
+        default="todas",
+        help="Etapa específica da carga live (A3=plataformas, A5=tmdb, A6=omdb, A7=streaming)",
+    )
+    parser.add_argument(
+        "--popularidade-minima",
+        type=float,
+        default=5.0,
+        help="Piso de popularidade TMDB para A5 (padrão: 5.0)",
+    )
+    parser.add_argument(
+        "--limite",
+        type=int,
+        default=None,
+        help="Limita a quantidade máxima de filmes processados em A5/A6 (útil para testes rápidos)",
+    )
+    parser.add_argument(
+        "--ignorar-checkpoint",
+        action="store_true",
+        help="Ignora checkpoint anterior de A5 e reprocessa a edição do início",
+    )
     args = parser.parse_args()
 
-    if args.demo or (not settings.TMDB_API_KEY and not settings.OMDB_API_KEY):
-        print("Modo de demonstracao ativado (amostra de dados oficiais da temporada).")
+    if args.demo:
         executar_carga_demo(ano_edicao=args.ano)
+        return
+
+    ano_live = args.ano if args.ano is not None else 2027
+    try:
+        executar_carga_live(
+            ano_edicao=ano_live,
+            etapa=args.etapa,
+            popularidade_minima=args.popularidade_minima,
+            limite=args.limite,
+            ignorar_checkpoint=args.ignorar_checkpoint,
+        )
+    except RuntimeError as exc:
+        print(f"Erro: {exc}", file=sys.stderr)
+        sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
