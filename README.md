@@ -128,7 +128,7 @@ python scripts/executar_carga.py --ano 2027 --etapa streaming
 ```
 
 #### Opção B: Carga de Amostra Offline (`--demo`)
-Para avaliação imediata sem chaves de API externas. Popula **17 obras distribuídas nas edições 2024, 2025 e 2027** (incluindo títulos `LANCADO` e `FUTURO`), respeitando integralmente todas as constraints e triggers do banco (`RN1–RN15`):
+Para avaliação imediata sem chaves de API externas. Popula **25 obras distribuídas nas edições 2024, 2025 e 2027** (incluindo 12 filmes reais da temporada 2026 com títulos `LANCADO` e `FUTURO`), respeitando integralmente todas as constraints e triggers do banco (`RN1–RN15`):
 ```bash
 python scripts/executar_carga.py --demo
 ```
@@ -150,12 +150,12 @@ Acesse no navegador:
 # A8: Registrar candidatura (com SELECT ... FOR UPDATE)
 curl -X POST http://localhost:8000/api/candidaturas \
   -H "Content-Type: application/json" \
-  -d '{"tmdb_id": 1234731, "id_categoria": 1, "status": "COTADO"}'
+  -d '{"tmdb_id": 1170608, "id_categoria": 1, "status": "COTADO"}'
 
 # A9: Avançar status (UPDATE otimista condicionado ao status anterior)
 curl -X PATCH http://localhost:8000/api/candidaturas/status \
   -H "Content-Type: application/json" \
-  -d '{"tmdb_id": 1234731, "id_categoria": 1, "seq_candidatura": 1, "status_anterior": "COTADO", "novo_status": "INDICADO"}'
+  -d '{"tmdb_id": 1170608, "id_categoria": 1, "seq_candidatura": 1, "status_anterior": "COTADO", "novo_status": "INDICADO"}'
 ```
 
 ---
